@@ -92,7 +92,7 @@ eval_vae_no_warmup:
 	python -m experiments.eval --verbose  --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261124-141348.pt
 
 
-cyclic_vae:
+cyclic_vae: folder
 	python -m experiments.main --verbose --tune  --cyclical_kl --vae_baseline --horizon $(short_horizon) --seq_len $(seq_len) --scrabbled_y 2>&1 | tee results/cyclic/cyclic_short_.log
 
 tune: folder
