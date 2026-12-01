@@ -5,7 +5,7 @@ mid_horizon = 50
 long_horizon = 100
 
 
-_: tune vae vae_no_warmup range
+_: tune vae vae_no_warmup range cyclic_vae
 
 
 main:
