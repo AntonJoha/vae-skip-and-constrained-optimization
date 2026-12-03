@@ -42,7 +42,7 @@ class Model(KLBaseModel):
         self.lambda_max = self.lambda_max.to(device)
         self.old_violation = torch.full((config.layers,), torch.inf)
 
-        self.spread = 0.2
+        self.spread = float(getattr(config, "spread", 0.2))
         log.info("RHO: %f, scaler: %f", self.rho, self.rho_scaler)
 
     def set_epoch(self, epoch: int):
