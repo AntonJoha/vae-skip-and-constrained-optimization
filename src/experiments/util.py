@@ -102,6 +102,7 @@ class SeriesConfig(BaselineConfig):
     inner_kl: bool = False
     range_bound: bool = False
 
+    spread: float = 0.2
     lambda_min: float = 0.0
     lambda_max: float = 50
     set_lambda: float | None = None
