@@ -478,6 +478,11 @@ def tune_hyperparameters(base_runtime: SeriesConfig) -> SeriesConfig:
             skip_connection=trial.suggest_categorical("skip_connection", [True]),
             verbose=False,
         )
+        if runtime.range_bound:
+            runtime = replace(
+                runtime,
+                spread=trial.suggest_float("spread", 0.0, 0.5),
+            )
         if runtime.cyclical_kl:
             runtime = replace(
                 runtime,
@@ -581,6 +586,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rho_lr", type=float, default=1e-1)
     parser.add_argument("--scrabbled_y", action="store_true", default=False)
     parser.add_argument("--range_bound", action="store_true", default=False)
+    parser.add_argument("--spread", type=float, default=0.2)
     parser.add_argument("--set_lambda", type=float, default=None)
     parser.add_argument("--lambda_scaler", type=float, default=0.1)
     parser.add_argument("--vae_no_warmup", action="store_true", default=False)
