@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import random
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,7 +10,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from data.data import get_scale_constant, make_dataloaders
+from data.data import make_dataloaders
 from experiments.baseline import Baseline
 from experiments.main import unpack_batch
 from experiments.util import SeriesConfig, configure_logging, load_checkpoint
@@ -22,7 +21,6 @@ from model import (
     Upper_Model,
     VAE_Baseline_Model,
 )
-import numpy as np
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -53,6 +51,25 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path("artifacts/eval"),
         help="Directory to save evaluation results",
+    )
+    parser.add_argument(
+        "--noise_std",
+        type=float,
+        nargs="+",
+        default=[0.01, 0.05, 0.1, 0.2],
+        help="Standard deviations used for x and y perturbation metrics",
+    )
+    parser.add_argument(
+        "--latent_future_samples",
+        type=int,
+        default=10,
+        help="Number of future samples used for MI and density mismatch",
+    )
+    parser.add_argument(
+        "--latent_z_samples",
+        type=int,
+        default=100,
+        help="Number of latent samples used for MI and density mismatch",
     )
     return parser.parse_args()
 
@@ -107,161 +124,277 @@ def evaluate_scrambled(model: nn.Module, loader: DataLoader):
     return sum(losses) / max(1, len(losses))
 
 
-def evaluate_tdlgm(model: nn.Module, loader: DataLoader, scaler):
+def _gaussian_kl(
+    mean_a: torch.Tensor,
+    logvar_a: torch.Tensor,
+    mean_b: torch.Tensor,
+    logvar_b: torch.Tensor,
+) -> torch.Tensor:
+    """Return the mean KL divergence between diagonal Gaussians."""
+    variance_a = logvar_a.exp()
+    variance_b = logvar_b.exp()
+    kl = 0.5 * (
+        logvar_b
+        - logvar_a
+        + (variance_a + (mean_a - mean_b).pow(2)) / variance_b
+        - 1.0
+    )
+    return kl.reshape(kl.shape[0], -1).sum(dim=-1).mean()
+
+
+def _symmetric_gaussian_kl(
+    mean_a: torch.Tensor,
+    logvar_a: torch.Tensor,
+    mean_b: torch.Tensor,
+    logvar_b: torch.Tensor,
+) -> torch.Tensor:
+    return 0.5 * (
+        _gaussian_kl(mean_a, logvar_a, mean_b, logvar_b)
+        + _gaussian_kl(mean_b, logvar_b, mean_a, logvar_a)
+    )
+
+
+def _prediction_nll(
+    mean: torch.Tensor, logvar: torch.Tensor, y: torch.Tensor
+) -> torch.Tensor:
+    if mean.ndim + 1 == y.ndim and y.shape[-1] == 1:
+        y = y.squeeze(-1)
+    elif y.ndim + 1 == mean.ndim and mean.shape[-1] == 1:
+        mean = mean.squeeze(-1)
+        logvar = logvar.squeeze(-1)
+    return nll_loss(mean, y, logvar.exp()).reshape(mean.shape[0], -1).mean(dim=1)
+
+
+@torch.no_grad()
+def evaluate_baseline(
+    model: nn.Module,
+    loader: DataLoader,
+    noise_stds: list[float],
+) -> dict:
+    model.eval()
+    result = _empty_evaluation_result()
+    for batch in loader:
+        mean, _, y = unpack_batch(batch)
+        pred_mean, pred_logvar = model(mean)
+        _append_prediction_result(result, mean, pred_mean, pred_logvar, y)
+
+        base_nll = _prediction_nll(pred_mean, pred_logvar, y)
+        for sigma in noise_stds:
+            noisy_mean = mean + sigma * torch.randn_like(mean)
+            noisy_pred_mean, noisy_pred_logvar = model(noisy_mean)
+            _append_robustness_result(
+                result,
+                sigma,
+                base_nll,
+                pred_mean,
+                pred_logvar,
+                noisy_pred_mean,
+                noisy_pred_logvar,
+                y,
+            )
+    result["scrambled_loss"] = None
+    return _finish_evaluation_result(result)
+
+
+def _empty_evaluation_result() -> dict:
+    return {
+        "x": [],
+        "mean": [],
+        "logvar": [],
+        "y": [],
+        "losses": [],
+        "losses_position": [],
+        "mse_losses": [],
+        "mse_losses_position": [],
+        "posterior_losses_position": [],
+        "robustness": {},
+        "posterior_usage": {},
+    }
+
+
+def _append_prediction_result(
+    result: dict,
+    x: torch.Tensor,
+    pred_mean: torch.Tensor,
+    pred_logvar: torch.Tensor,
+    y: torch.Tensor,
+) -> None:
+    result["x"].append(x.detach().cpu())
+    result["mean"].append(pred_mean.detach().cpu())
+    result["logvar"].append(pred_logvar.detach().cpu())
+    result["y"].append(y.detach().cpu())
+    result["losses"].append(float(_prediction_nll(pred_mean, pred_logvar, y).mean()))
+    result["losses_position"].append(nll_position(pred_mean, y, pred_logvar).cpu())
+    if pred_mean.ndim + 1 == y.ndim and y.shape[-1] == 1:
+        y = y.squeeze(-1)
+    result["mse_losses"].append(float((pred_mean - y).pow(2).mean()))
+    result["mse_losses_position"].append(mse_position(pred_mean, y).cpu())
+
+
+def _append_robustness_result(
+    result: dict,
+    sigma: float,
+    base_nll: torch.Tensor,
+    base_mean: torch.Tensor,
+    base_logvar: torch.Tensor,
+    noisy_mean: torch.Tensor,
+    noisy_logvar: torch.Tensor,
+    y: torch.Tensor,
+) -> None:
+    key = str(sigma)
+    metrics = result["robustness"].setdefault(
+        key, {"nll_delta": [], "predictive_kl": [], "symmetric_predictive_kl": []}
+    )
+    metrics["nll_delta"].append(
+        float((_prediction_nll(noisy_mean, noisy_logvar, y) - base_nll).mean())
+    )
+    metrics["predictive_kl"].append(
+        float(_gaussian_kl(base_mean, base_logvar, noisy_mean, noisy_logvar))
+    )
+    metrics["symmetric_predictive_kl"].append(
+        float(
+            _symmetric_gaussian_kl(
+                base_mean, base_logvar, noisy_mean, noisy_logvar
+            )
+        )
+    )
+
+
+def _posterior_usage_result(
+    model: nn.Module,
+    mean: torch.Tensor,
+    variance: torch.Tensor,
+    y: torch.Tensor,
+    sigma: float,
+) -> float | None:
+    if not hasattr(model, "get_latent_distribution"):
+        return None
+    _, posterior = model.get_latent_distribution(mean, variance, y[:, 0, :])
+    noisy_y = y + sigma * torch.randn_like(y)
+    _, noisy_posterior = model.get_latent_distribution(
+        mean, variance, noisy_y[:, 0, :]
+    )
+    divergences = []
+    for stats, noisy_stats in zip(posterior, noisy_posterior, strict=True):
+        posterior_mean, posterior_logvar = stats.chunk(2, dim=-1)
+        noisy_mean, noisy_logvar = noisy_stats.chunk(2, dim=-1)
+        divergences.append(
+            _symmetric_gaussian_kl(
+                posterior_mean,
+                posterior_logvar,
+                noisy_mean,
+                noisy_logvar,
+            )
+        )
+    return float(torch.stack(divergences).mean())
+
+
+def _finish_evaluation_result(result: dict) -> dict:
+    def average(values):
+        return sum(values) / max(1, len(values))
+
+    result["loss"] = average(result["losses"])
+    result["loss_position"] = torch.stack(result["losses_position"]).mean(dim=0)
+    result["mse_loss"] = average(result["mse_losses"])
+    result["mse_loss_position"] = torch.stack(
+        result["mse_losses_position"]
+    ).mean(dim=0)
+    result["losses_position"] = result["loss_position"]
+    result["mse_losses_position"] = result["mse_loss_position"]
+    for metrics in result["robustness"].values():
+        for name, values in metrics.items():
+            metrics[name] = average(values)
+    for metrics in result["posterior_usage"].values():
+        metrics["symmetric_posterior_kl"] = average(metrics["symmetric_posterior_kl"])
+    return result
+
+
+@torch.no_grad()
+def evaluate_tdlgm(
+    model: nn.Module,
+    loader: DataLoader,
+    noise_stds: list[float],
+    latent_future_samples: int,
+    latent_z_samples: int,
+) -> dict:
     logger.info("Evaluating tDLGM model...")
 
     model.eval()
-    losses = []
+    result = _empty_evaluation_result()
+    result["posterior_mean"] = []
+    result["posterior_logvar"] = []
+    result["posterior_losses"] = []
+    result["posterior_mse_losses"] = []
+    result["prior_latents"] = []
+    result["posterior_latents"] = []
+    result["mutual_info"] = []
+    result["density_mismatch"] = []
+    result["layered_kl"] = []
+    for batch in loader:
+        mean, variance, y = unpack_batch(batch)
+        pred_mean, pred_logvar, prior_list, _ = model.latent_pass(
+            mean, variance, y=None, prior=True
+        )
+        post_mean, post_logvar, post_prior_list, post_list = model.latent_pass(
+            mean, variance, y, prior=False
+        )
+        _append_prediction_result(result, mean, pred_mean, pred_logvar, y)
+        result["posterior_mean"].append(post_mean.cpu())
+        result["posterior_logvar"].append(post_logvar.cpu())
+        result["posterior_losses"].append(float(_prediction_nll(post_mean, post_logvar, y).mean()))
+        posterior_y = y.squeeze(-1) if post_mean.ndim + 1 == y.ndim else y
+        result["posterior_mse_losses"].append(float((post_mean - posterior_y).pow(2).mean()))
+        result["prior_latents"].append(_split_layers(prior_list))
+        result["posterior_latents"].append(
+            {"prior": _split_layers(post_prior_list), "posterior": _split_layers(post_list)}
+        )
 
-    mse_losses = []
-    mse_losses_position = []
-    losses_position = []
-    posterior_losses_position = []
-
-    xs, means, logvars, ys = [], [], [], []
-    post_means, post_logvars, post_losses, post_mse_losses = [], [], [], []
-    prior_latents, posterior_latents = [], []
-    layered_kl = None
-    mutual_info = None
-    density_missmatch = None
-    layered_kl_counter = 0
-
-    with torch.no_grad():
-        for batch in loader:
-            mean, variance, y = unpack_batch(batch)
-
-            mean_p, logvar, *_ = model(mean, variance)
-
-            _, _, prior_list, _ = model.latent_pass(mean, variance, y=None, prior=True)
-            prior_latents.append(_split_layers(prior_list))
-
-            post_mean, post_logvar, post_prior_list, post_list = model.latent_pass(
-                mean, variance, y, prior=False
+        result["layered_kl"].append(model.get_first_step_layered_kl(mean, variance, y).cpu())
+        result["mutual_info"].append(
+            model.get_mutual_info(
+                mean,
+                variance,
+                y,
+                num_futures=latent_future_samples,
+                num_z_samples=latent_z_samples,
             )
-
-            if random.random() < 0.1 or layered_kl is None:
-                layered_kl_counter += 1
-                if layered_kl is None:
-                    layered_kl = model.get_first_step_layered_kl(mean, variance, y)
-                    density_missmatch = model.get_density_missmatch(mean, variance, y)
-                    mutual_info = model.get_mutual_info(mean, variance, y)
-                else:
-                    layered_kl += model.get_first_step_layered_kl(mean, variance, y)
-                    mutual_info += model.get_mutual_info(mean, variance, y)
-                    density_missmatch += model.get_density_missmatch(mean, variance, y)
-
-
-            # get the right dimentions to everything
-            post_mean = post_mean.squeeze()
-            post_logvar = post_logvar.squeeze()
-            posterior_losses_position.append(nll_position(post_mean, y, post_logvar).detach().cpu())
-
-            mean_p = mean_p.squeeze()
-            logvar = logvar.squeeze()
-            y = y.squeeze()
-            
-            post_means.append(post_mean.detach().cpu())
-            post_logvars.append(post_logvar.detach().cpu())
-            post_losses.append(
-                float(model.nllLoss(post_mean, y, post_logvar.exp()))
+        )
+        result["density_mismatch"].append(
+            model.get_density_missmatch(
+                mean,
+                variance,
+                y,
+                num_futures=latent_future_samples,
+                num_z_samples=latent_z_samples,
             )
-            post_mse_losses.append(float(mse_loss(post_mean, y).mean()))
-            posterior_latents.append(
-                {
-                    "prior": _split_layers(post_prior_list),
-                    "posterior": _split_layers(post_list),
-                }
+        )
+        base_nll = _prediction_nll(pred_mean, pred_logvar, y)
+        for sigma in noise_stds:
+            noisy_mean = mean + sigma * torch.randn_like(mean)
+            noisy_pred_mean, noisy_pred_logvar = model(noisy_mean, variance)
+            _append_robustness_result(
+                result, sigma, base_nll, pred_mean, pred_logvar,
+                noisy_pred_mean, noisy_pred_logvar, y
             )
+            posterior_kl = _posterior_usage_result(model, mean, variance, y, sigma)
+            if posterior_kl is not None:
+                result["posterior_usage"].setdefault(
+                    str(sigma), {"symmetric_posterior_kl": []}
+                )["symmetric_posterior_kl"].append(posterior_kl)
 
-
-
-            losses.append(float(model.nllLoss(mean_p, y, logvar.exp())))
-            losses_position.append(nll_position(mean_p, y, logvar).detach().cpu())
-
-            mse_losses.append(float(mse_loss(mean_p, y).mean()))
-            mse_losses_position.append(mse_position(mean_p, y).detach().cpu())
-
-
-            xs.append(mean.detach().cpu())
-            means.append(mean_p.detach().cpu())
-            logvars.append(logvar.detach().cpu())
-            ys.append(y.detach().cpu())
-        
-        
-        if layered_kl_counter > 0 and layered_kl is not None and mutual_info is not None and density_missmatch is not None:
-            layered_kl /= layered_kl_counter
-            layered_first_step = layered_kl.mean().item()
-            mutual_info /= layered_kl_counter
-            density_missmatch /= layered_kl_counter
-        
-            print("Layered KL: ", layered_first_step)
-            print("Mutual Info: ", mutual_info)
-            print("Density Missmatch: ", density_missmatch)
-            decomposition = mutual_info + density_missmatch
-            residual = layered_first_step - decomposition
-            relative_error = abs(residual) / max(abs(layered_first_step), 1e-12)
-            closure_ratio = decomposition / max(abs(layered_first_step), 1e-12)
-            print("Layered KL:", layered_first_step)
-            print("Mutual Info:", mutual_info)
-            print("Density Mismatch:", density_missmatch)
-            print("MI + mismatch:", decomposition)
-            print("Residual:", residual)
-            print("Relative error:", relative_error)
-            print("Closure ratio:", closure_ratio)
-
-        scrambled_loss = evaluate_scrambled(model, loader)
-        layered_kl /= len(loader)
-        try:
-            layer_target = model._layer_target(layered_kl)
-            layer_residual = layered_kl - layer_target
-        except:
-            layer_target = None
-            layer_residual = None
-
-    
-    losses_position = np.array(losses_position)
-    mse_losses_position = np.array(mse_losses_position)
-    means_array = np.concatenate([m.numpy() for m in means])
-    ys_array = np.concatenate([y.numpy() for y in ys])
-    var_array = np.exp(np.concatenate([v.numpy() for v in logvars]))
-    posterior_losses_position = np.array(posterior_losses_position)
-    
-    ratio = (means_array - ys_array)**2 / (var_array + 1e-8)
-    print("Means shape: ", means_array.shape)
-    print("Losses position shape: ", losses_position.shape)
-    print("Ratio: ", ratio.shape)
-    print("Losses position posterior shape: ", posterior_losses_position.shape)
-    
-    means_array = means_array.mean(axis=-1).mean(axis=0).mean(axis=0).tolist()
-    losses_position = losses_position.mean(axis=0).tolist()
-    ratio = ratio.mean(axis=-1).mean(axis=0).mean(axis=0).tolist()
-    mse_losses_position = mse_losses_position.mean(axis=0).tolist()
-    posterior_losses_position = posterior_losses_position.mean(axis=0).tolist()
-
-   
-
-    return {
-        "ratio": ratio,
-        "mutual_info": mutual_info,
-        "density_missmatch": density_missmatch,
-        "layered_first_step": layered_first_step,
-        "posterior_losses_position": posterior_losses_position,
-        "loss_posterior": sum(post_losses) / max(1, len(post_losses)),
-        "mse_loss_posterior": sum(post_mse_losses) / max(1, len(post_mse_losses)),
-        "layered_kl": layered_kl,
-        "layer_target": layer_target,
-        "layer_residual": layer_residual,
-        "losses": losses,
-        "losses_position": losses_position,
-        "loss": sum(losses) / max(1, len(losses)),
-        "loss_position": sum(losses_position) / max(1, len(losses_position)),
-        "mse_loss": sum(mse_losses) / max(1, len(mse_losses)),
-        "mse_losses": mse_losses,
-        "mse_losses_position": mse_losses_position,
-        "mse_loss_position": sum(mse_losses_position)
-        / max(1, len(mse_losses_position)),
-        "scrambled_loss": scrambled_loss,
-    }
+    result["layered_first_step"] = torch.stack(result["layered_kl"]).mean(dim=0)
+    result["mutual_info"] = sum(result["mutual_info"]) / max(1, len(result["mutual_info"]))
+    result["density_mismatch"] = sum(result["density_mismatch"]) / max(
+        1, len(result["density_mismatch"])
+    )
+    result["posterior_loss"] = sum(result["posterior_losses"]) / max(
+        1, len(result["posterior_losses"])
+    )
+    result["posterior_mse_loss"] = sum(result["posterior_mse_losses"]) / max(
+        1, len(result["posterior_mse_losses"])
+    )
+    result["scrambled_loss"] = evaluate_scrambled(model, loader)
+    return _finish_evaluation_result(result)
 
 
 def _split_layers(layers: list) -> list:
@@ -294,7 +427,7 @@ def _set_input_output_dim(runtime: SeriesConfig, loader: DataLoader) -> None:
         break
 
 
-def benchmark_model(args, model_path: Path) -> None:
+def benchmark_model(args, model_path: Path) -> dict:
 
     runtime, model_config, model_state, _model_class = load_checkpoint(model_path, 30)
     runtime.reduced_dataset = 1
@@ -304,7 +437,6 @@ def benchmark_model(args, model_path: Path) -> None:
     runtime = replace(runtime, batch_size=args.batch_size)
 
     _, _, test_loader = make_dataloaders(runtime)
-    scaler = get_scale_constant(runtime)
     _set_input_output_dim(runtime, test_loader)
 
     res = None
@@ -321,16 +453,24 @@ def benchmark_model(args, model_path: Path) -> None:
             model = Reg_Model(model_config).to(device)
 
         model.load_state_dict(model_state)
-        res = evaluate_tdlgm(model, test_loader, scaler)
+        res = evaluate_tdlgm(
+            model,
+            test_loader,
+            args.noise_std,
+            args.latent_future_samples,
+            args.latent_z_samples,
+        )
     elif runtime.model_name == "baseline":
         model = Baseline(runtime).to(device)
         model.load_state_dict(model_state)
-        res = evaluate_baseline(model, test_loader, scaler)
+        res = evaluate_baseline(model, test_loader, args.noise_std)
+    else:
+        raise ValueError(f"Unsupported checkpoint model: {runtime.model_name}")
 
     print(
         f"Model: {runtime.model_name}, Checkpoint: {model_path}, Test Loss: {res['loss']:.5f}, NLL Position Loss: {res['loss_position']}, Test MSE Loss: {res['mse_loss']:.5f} MSE Position Loss: {res['mse_loss_position']}"
     )
-    print("Scrambled Loss: ", res["scrambled_loss"])
+    print("Scrambled Loss: ", res.get("scrambled_loss"))
 
     return remove_pytorch(res)
 
