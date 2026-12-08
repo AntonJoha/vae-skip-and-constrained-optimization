@@ -686,6 +686,23 @@ class KLBaseModel(nn.Module):
         return self._layered_kl(prior_list, combined_posterior_list).detach()
 
     @torch.no_grad()
+    def evaluate_train_diagnostics(
+        self, mean: torch.Tensor, variance: torch.Tensor, y: torch.Tensor
+    ) -> tuple[float, float, torch.Tensor]:
+        """Prior NLL, posterior NLL, and per-layer KL from a single prior and a
+        single posterior latent pass, instead of three separate evaluation passes."""
+        prior_mean, prior_logvar, _, _ = self.latent_pass(mean, variance, y, prior=True)
+        prior_rec, _ = self._compute_losses(y, prior_mean, prior_logvar)
+
+        post_mean, post_logvar, prior_list, combined_posterior_list = self.latent_pass(
+            mean, variance, y, prior=False
+        )
+        post_rec, _ = self._compute_losses(y, post_mean, post_logvar)
+        layered_kl = self._layered_kl(prior_list, combined_posterior_list).detach()
+
+        return float(prior_rec), float(post_rec), layered_kl
+
+    @torch.no_grad()
     def get_first_step_layered_kl(
         self,
         mean: torch.Tensor,

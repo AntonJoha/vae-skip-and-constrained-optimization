@@ -167,20 +167,26 @@ def evaluate_generalized_wasserstein(model, loader: DataLoader) -> float:
 
 
 @torch.no_grad()
-def evaluate_kl(model, loader: DataLoader) -> float:
+def evaluate_train_diagnostics(model, loader: DataLoader) -> tuple[float, float, torch.Tensor]:
+    """Prior loss, posterior loss, and per-layer KL in a single pass over the
+    loader, instead of three separate passes (evaluate + evaluate_posterior +
+    evaluate_kl) that each re-run the model from scratch."""
     model.eval()
-    kl_losses = None
+    prior_total = 0.0
+    post_total = 0.0
+    layered_kl_sum = None
     count = 0
     for batch in loader:
         mean, variance, y = unpack_batch(batch)
-        temp = model.get_layered_kl(mean, variance, y)
-        if kl_losses is None:
-            kl_losses = temp
-        else:
-            kl_losses += temp
+        prior_rec, post_rec, layered_kl = model.evaluate_train_diagnostics(mean, variance, y)
+        prior_total += prior_rec
+        post_total += post_rec
+        layered_kl_sum = layered_kl if layered_kl_sum is None else layered_kl_sum + layered_kl
         count += 1
     model.train()
-    return kl_losses / max(1, count)
+    if count == 0:
+        return torch.inf, torch.inf, torch.inf
+    return prior_total / count, post_total / count, layered_kl_sum / count
 
 
 def build_runtime_model(runtime: SeriesConfig) -> tuple[nn.Module, Adam, Adam]:
@@ -291,9 +297,7 @@ def train_model(
                 #test_loss = evaluate(model, test_loader)
                 test_loss = 0.0
                 val_posterior = evaluate_posterior(model, val_loader)
-                post = evaluate_posterior(model, train_loader)
-                prior = evaluate(model, train_loader)
-                layered_kl = evaluate_kl(model, train_loader)
+                prior, post, layered_kl = evaluate_train_diagnostics(model, train_loader)
                 log.info("========== Epoch %03d =========", epoch + 1)
                 log.info(
                     " Train loss: %.5f: NLL on val set: %.5f, NLL on test set: %.5f, Posterior NLL on val: %.5f",
