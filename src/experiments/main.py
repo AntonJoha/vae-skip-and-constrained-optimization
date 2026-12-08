@@ -590,6 +590,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--set_lambda", type=float, default=None)
     parser.add_argument("--lambda_scaler", type=float, default=0.1)
     parser.add_argument("--vae_no_warmup", action="store_true", default=False)
+    parser.add_argument("--kl_warmup_epochs", type=int, default=15)
     parser.add_argument(
         "--cyclical_kl",
         action="store_true",

@@ -736,125 +736,6 @@ class KLBaseModel(nn.Module):
         return torch.stack(kl_per_layer)
 
     @torch.no_grad()
-    def get_y_samples(self, mean, variance, y, num_samples=10):
-        samples = []
-        for _ in range(num_samples):
-            mean_pred, logvar_pred, _, _ = self.latent_pass(mean, variance, y, prior=False)
-            samples.append(mean_pred)
-        return samples
-
-
-
-
-
-    @torch.no_grad()
-    def get_mutual_info(
-        self,
-        mean,
-        variance,
-        y,
-        num_futures=10,
-        num_z_samples=1000,
-    ):
-
-        future_samples = self.get_y_samples(
-            mean,
-            variance,
-            y,
-            num_samples=num_futures,
-        )
-        _, posterior= self.get_latent_distribution(mean, variance, y[:, 0, :])
-
-        gaussian_mixture = []
-
-        total_prob = 0
-
-        for s in future_samples:
-            s = s.squeeze(-2) if s.ndim > 3 else s
-
-            _, pos = self.get_latent_distribution(
-                mean,
-                variance,
-                s[:, 0, :],
-            )
-            gaussian_mixture.append(pos)
-        
-
-        for i, p in enumerate(posterior):
-            mean_p, logvar_p = p.chunk(2, dim=-1)
-
-            sum_prob = 0
-            for _ in range(num_z_samples):
-                z = self._reparametrize(mean_p, logvar_p)
-                all_log_probs = []
-                for mix in gaussian_mixture:
-                    mean, logvar = mix[i].chunk(2, dim=-1)
-                    log_prob = (-0.5 * ((z - mean) ** 2) / torch.exp(logvar) - 0.5 * torch.log(2 * math.pi * torch.exp(logvar))).sum(dim=-1)
-                    all_log_probs.append(log_prob)
-
-                log_q_mix = torch.logsumexp(torch.stack(all_log_probs, dim=0), dim=0) - math.log(len(gaussian_mixture))
-                log_q_z = (-0.5 * ((z - mean_p) ** 2) / torch.exp(logvar_p) - 0.5 * torch.log(2 * math.pi * torch.exp(logvar_p))).sum(dim=-1)
-                sum_prob += (log_q_z - log_q_mix).mean().item()
-            sum_prob /= num_z_samples
-            total_prob += sum_prob
-        total_prob /= len(posterior)
-        return total_prob
-
-
-
-    @torch.no_grad()
-    def get_density_missmatch(self, mean, variance, y, num_futures=10, num_z_samples=1000):
-        # todo, compute the density mismatch between the prior and posterior distributions
-
-
-        future_samples = self.get_y_samples(
-            mean,
-            variance,
-            y,
-            num_samples=num_futures,
-        )
-        prior, _ = self.get_latent_distribution(mean, variance, y[:, 0, :])
-
-        gaussian_mixture = []
-
-        total_prob = 0
-
-        for s in future_samples:
-            s = s.squeeze(-2) if s.ndim > 3 else s
-
-            _, pos = self.get_latent_distribution(
-                mean,
-                variance,
-                s[:, 0, :],
-            )
-            gaussian_mixture.append(pos)
-        
-
-
-        for i, p in enumerate(prior):
-            mean_p, logvar_p = p.chunk(2, dim=-1)
-
-            sum_prob = 0
-            for _ in range(num_z_samples):
-                pos = random.choice(gaussian_mixture)
-                g_mean, g_logvar = pos[i].chunk(2, dim=-1)
-                z = self._reparametrize(g_mean, g_logvar)
-                all_log_probs = []
-                for mix in gaussian_mixture:
-                    mean, logvar = mix[i].chunk(2, dim=-1)
-                    log_prob = (-0.5 * ((z - mean) ** 2) / torch.exp(logvar) - 0.5 * torch.log(2 * math.pi * torch.exp(logvar))).sum(dim=-1)
-                    all_log_probs.append(log_prob)
-                log_q_mix = torch.logsumexp(torch.stack(all_log_probs, dim=0), dim=0) - math.log(len(gaussian_mixture))
-                log_q_z = (-0.5 * ((z - mean_p) ** 2) / torch.exp(logvar_p) - 0.5 * torch.log(2 * math.pi * torch.exp(logvar_p))).sum(dim=-1)
-                sum_prob += (log_q_mix - log_q_z).mean().item()
-            sum_prob /= num_z_samples
-            total_prob += sum_prob
-        total_prob /= len(prior)
-        return total_prob
-
-
-
-    @torch.no_grad()
     def get_mean_logvar_diff(
             self, mean: torch.Tensor,variance: torch.Tensor, y: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         _, _, prior_list, combined_posterior_list = self.latent_pass(mean, variance, y, prior=False)
@@ -930,6 +811,19 @@ class KLBaseModel(nn.Module):
                 result[loss_name][group_name] = self._grad_norm(loss, parameters)
         return result
 
+
+    @staticmethod
+    def _gaussian_log_prob(
+        z: torch.Tensor,
+        mean: torch.Tensor,
+        logvar: torch.Tensor,
+    ) -> torch.Tensor:
+        return -0.5 * (
+            math.log(2 * math.pi)
+            + logvar
+            + (z - mean).square() * torch.exp(-logvar)
+        ).sum(dim=-1)
+
     def gradient_cosine_similarity(self, loss1, loss2):
 
         groups = self._parameter_groups()
@@ -963,3 +857,267 @@ class KLBaseModel(nn.Module):
         if norm1 == 0 or norm2 == 0:
             return 0.0
         return (dot_product / (torch.sqrt(norm1) * torch.sqrt(norm2))).item()
+
+
+
+    @staticmethod
+    def _gaussian_log_prob(
+        z: torch.Tensor,
+        mean: torch.Tensor,
+        logvar: torch.Tensor,
+    ) -> torch.Tensor:
+        return -0.5 * (
+            math.log(2.0 * math.pi)
+            + logvar
+            + (z - mean).square() * torch.exp(-logvar)
+        ).sum(dim=-1)
+
+    @torch.inference_mode()
+    def get_y_samples(
+        self,
+        mean: torch.Tensor,
+        variance: torch.Tensor,
+        y: torch.Tensor,
+        num_samples: int = 10,
+    ) -> list[torch.Tensor]:
+        if num_samples < 1:
+            raise ValueError("num_samples must be at least 1.")
+
+        batch_size = mean.size(0)
+
+        mean_repeated = mean.repeat(num_samples, 1, 1)
+        variance_repeated = variance.repeat(num_samples, 1, 1)
+        y_repeated = y.repeat(num_samples, 1, 1)
+
+        mean_pred, _, _, _ = self.latent_pass(
+            mean_repeated,
+            variance_repeated,
+            y_repeated,
+            prior=False,
+        )
+
+        mean_pred = mean_pred.reshape(
+            num_samples,
+            batch_size,
+            *mean_pred.shape[1:],
+        )
+
+        return list(mean_pred.unbind(dim=0))
+
+    @torch.inference_mode()
+    def _get_latent_metric_context(
+        self,
+        mean: torch.Tensor,
+        variance: torch.Tensor,
+        y: torch.Tensor,
+        num_futures: int,
+    ):
+        batch_size = mean.size(0)
+
+        future_samples = self.get_y_samples(
+            mean, variance, y, num_samples=num_futures
+        )
+
+        prior, posterior = self.get_latent_distribution(
+            mean, variance, y[:, 0, :]
+        )
+
+        future_first_steps = []
+        for sample in future_samples:
+            sample = sample.squeeze(-2) if sample.ndim > 3 else sample
+            future_first_steps.append(sample[:, 0, :])
+
+        future_first_steps = torch.cat(future_first_steps, dim=0)
+
+        repeated_mean = mean.repeat(num_futures, 1, 1)
+        repeated_variance = variance.repeat(num_futures, 1, 1)
+
+        _, future_posterior_flat = self.get_latent_distribution(
+            repeated_mean,
+            repeated_variance,
+            future_first_steps,
+        )
+
+        future_posterior = []
+        for future_idx in range(num_futures):
+            start = future_idx * batch_size
+            end = start + batch_size
+            future_posterior.append([
+                layer_stats[start:end]
+                for layer_stats in future_posterior_flat
+            ])
+
+        return prior, posterior, future_posterior
+
+    @torch.inference_mode()
+    def _estimate_mutual_info(
+        self,
+        posterior: list[torch.Tensor],
+        gaussian_mixture: list[list[torch.Tensor]],
+        num_z_samples: int,
+    ) -> float:
+        if num_z_samples < 1:
+            raise ValueError("num_z_samples must be at least 1.")
+
+        num_futures = len(gaussian_mixture)
+        layer_estimates = []
+
+        for layer_idx, posterior_stats in enumerate(posterior):
+            mean_p, logvar_p = posterior_stats.chunk(2, dim=-1)
+
+            eps = torch.randn(
+                (num_z_samples, *mean_p.shape),
+                device=mean_p.device,
+                dtype=mean_p.dtype,
+            )
+            z = (
+                mean_p.unsqueeze(0)
+                + eps * torch.exp(0.5 * logvar_p).unsqueeze(0)
+            )
+
+            mixture_stats = torch.stack(
+                [future[layer_idx] for future in gaussian_mixture],
+                dim=0,
+            )
+            mixture_mean, mixture_logvar = mixture_stats.chunk(2, dim=-1)
+
+            log_probs = self._gaussian_log_prob(
+                z.unsqueeze(0),
+                mixture_mean.unsqueeze(1),
+                mixture_logvar.unsqueeze(1),
+            )
+
+            log_q_mix = (
+                torch.logsumexp(log_probs, dim=0)
+                - math.log(num_futures)
+            )
+
+            log_q_z = self._gaussian_log_prob(
+                z,
+                mean_p.unsqueeze(0),
+                logvar_p.unsqueeze(0),
+            )
+
+            layer_estimates.append((log_q_z - log_q_mix).mean())
+
+        return torch.stack(layer_estimates).mean().item()
+
+    @torch.inference_mode()
+    def _estimate_density_mismatch(
+        self,
+        prior: list[torch.Tensor],
+        gaussian_mixture: list[list[torch.Tensor]],
+        num_z_samples: int,
+    ) -> float:
+        if num_z_samples < 1:
+            raise ValueError("num_z_samples must be at least 1.")
+
+        num_futures = len(gaussian_mixture)
+        layer_estimates = []
+
+        for layer_idx, prior_stats in enumerate(prior):
+            mean_p, logvar_p = prior_stats.chunk(2, dim=-1)
+
+            mixture_stats = torch.stack(
+                [future[layer_idx] for future in gaussian_mixture],
+                dim=0,
+            )
+            mixture_mean, mixture_logvar = mixture_stats.chunk(2, dim=-1)
+
+            # Select one component per sample, shared across batch elements.
+            indices = torch.randint(
+                num_futures,
+                (num_z_samples,),
+                device=mean_p.device,
+            )
+
+            selected_mean = mixture_mean[indices]
+            selected_logvar = mixture_logvar[indices]
+
+            z = (
+                selected_mean
+                + torch.randn_like(selected_mean)
+                * torch.exp(0.5 * selected_logvar)
+            )
+
+            log_probs = self._gaussian_log_prob(
+                z.unsqueeze(0),
+                mixture_mean.unsqueeze(1),
+                mixture_logvar.unsqueeze(1),
+            )
+
+            log_q_mix = (
+                torch.logsumexp(log_probs, dim=0)
+                - math.log(num_futures)
+            )
+
+            log_q_z = self._gaussian_log_prob(
+                z,
+                mean_p.unsqueeze(0),
+                logvar_p.unsqueeze(0),
+            )
+
+            layer_estimates.append((log_q_mix - log_q_z).mean())
+
+        return torch.stack(layer_estimates).mean().item()
+
+    @torch.inference_mode()
+    def get_latent_metrics(
+        self,
+        mean: torch.Tensor,
+        variance: torch.Tensor,
+        y: torch.Tensor,
+        num_futures: int = 10,
+        num_z_samples: int = 1000,
+    ) -> tuple[float, float]:
+        if num_futures < 1:
+            raise ValueError("num_futures must be at least 1.")
+
+        prior, posterior, gaussian_mixture = (
+            self._get_latent_metric_context(
+                mean, variance, y, num_futures
+            )
+        )
+
+        mutual_info = self._estimate_mutual_info(
+            posterior, gaussian_mixture, num_z_samples
+        )
+
+        density_mismatch = self._estimate_density_mismatch(
+            prior, gaussian_mixture, num_z_samples
+        )
+
+        return mutual_info, density_mismatch
+
+    @torch.inference_mode()
+    def get_mutual_info(
+        self,
+        mean: torch.Tensor,
+        variance: torch.Tensor,
+        y: torch.Tensor,
+        num_futures: int = 10,
+        num_z_samples: int = 1000,
+    ) -> float:
+        _, posterior, gaussian_mixture = self._get_latent_metric_context(
+            mean, variance, y, num_futures
+        )
+        return self._estimate_mutual_info(
+            posterior, gaussian_mixture, num_z_samples
+        )
+
+    @torch.inference_mode()
+    def get_density_missmatch(
+        self,
+        mean: torch.Tensor,
+        variance: torch.Tensor,
+        y: torch.Tensor,
+        num_futures: int = 10,
+        num_z_samples: int = 1000,
+    ) -> float:
+        prior, _, gaussian_mixture = self._get_latent_metric_context(
+            mean, variance, y, num_futures
+        )
+        return self._estimate_density_mismatch(
+            prior, gaussian_mixture, num_z_samples
+        )
+
