@@ -391,6 +391,17 @@ def evaluate_tdlgm(
         1, len(result["posterior_mse_losses"])
     )
     result["scrambled_loss"] = evaluate_scrambled(model, loader)
+    result["posterior_losses_position"] = torch.stack([
+        nll_position(
+            mean.squeeze(-2) if mean.ndim == 4 else mean,
+            y,
+            logvar.squeeze(-2) if logvar.ndim == 4 else logvar,
+        )
+        for mean, logvar, y in zip(
+            result["posterior_mean"], result["posterior_logvar"], result["y"],
+            strict=True,
+        )
+    ]).mean(dim=0)
     return _finish_evaluation_result(result)
 
 
