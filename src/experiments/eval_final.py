@@ -339,8 +339,6 @@ def evaluate_tdlgm(
     count = 0
     print("Batches:", len(loader))
     for batch in loader:
-        if count > 10:
-            break
         count += 1
         print(count)
         mean, variance, y = unpack_batch(batch)
