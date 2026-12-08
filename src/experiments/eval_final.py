@@ -56,7 +56,7 @@ def parse_args() -> argparse.Namespace:
         "--noise_std",
         type=float,
         nargs="+",
-        default=[0.01, 0.05, 0.1, 0.2],
+        default=[0.001, 0.005, 0.01, 0.02],
         help="Standard deviations used for x and y perturbation metrics",
     )
     parser.add_argument(
@@ -108,6 +108,7 @@ def mse_position(mean: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
 
 def evaluate_scrambled(model: nn.Module, loader: DataLoader):
     model.eval()
+    model.to(device)
     losses = []
     for batch in loader:
         mean, variance, y = unpack_batch(batch)
@@ -243,10 +244,14 @@ def _append_robustness_result(
 ) -> None:
     key = str(sigma)
     metrics = result["robustness"].setdefault(
-        key, {"nll_delta": [], "predictive_kl": [], "symmetric_predictive_kl": []}
+            key, {"losses_position": [], "nll": [], "nll_delta": [], "predictive_kl": [], "symmetric_predictive_kl": []}
+    )
+    nll = _prediction_nll(noisy_mean, noisy_logvar, y) 
+    metrics["nll"].append(
+            float(nll.mean())
     )
     metrics["nll_delta"].append(
-        float((_prediction_nll(noisy_mean, noisy_logvar, y) - base_nll).mean())
+        float((nll - base_nll).mean())
     )
     metrics["predictive_kl"].append(
         float(_gaussian_kl(base_mean, base_logvar, noisy_mean, noisy_logvar))
@@ -258,6 +263,7 @@ def _append_robustness_result(
             )
         )
     )
+    metrics["losses_position"].append(nll_position(noisy_mean, y, noisy_logvar))
 
 
 def _posterior_usage_result(
@@ -309,7 +315,7 @@ def _finish_evaluation_result(result: dict) -> dict:
     return result
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def evaluate_tdlgm(
     model: nn.Module,
     loader: DataLoader,
@@ -330,7 +336,13 @@ def evaluate_tdlgm(
     result["mutual_info"] = []
     result["density_mismatch"] = []
     result["layered_kl"] = []
+    count = 0
+    print("Batches:", len(loader))
     for batch in loader:
+        if count > 10:
+            break
+        count += 1
+        print(count)
         mean, variance, y = unpack_batch(batch)
         pred_mean, pred_logvar, prior_list, _ = model.latent_pass(
             mean, variance, y=None, prior=True
@@ -350,24 +362,11 @@ def evaluate_tdlgm(
         )
 
         result["layered_kl"].append(model.get_first_step_layered_kl(mean, variance, y).cpu())
-        result["mutual_info"].append(
-            model.get_mutual_info(
-                mean,
-                variance,
-                y,
-                num_futures=latent_future_samples,
-                num_z_samples=latent_z_samples,
-            )
-        )
-        result["density_mismatch"].append(
-            model.get_density_missmatch(
-                mean,
-                variance,
-                y,
-                num_futures=latent_future_samples,
-                num_z_samples=latent_z_samples,
-            )
-        )
+
+        mi, dm = model.get_latent_metrics(mean, variance, y, latent_future_samples, latent_z_samples)
+        result["mutual_info"].append(mi)
+        result["density_mismatch"].append(dm)
+        
         base_nll = _prediction_nll(pred_mean, pred_logvar, y)
         for sigma in noise_stds:
             noisy_mean = mean + sigma * torch.randn_like(mean)
@@ -429,12 +428,12 @@ def _set_input_output_dim(runtime: SeriesConfig, loader: DataLoader) -> None:
 
 def benchmark_model(args, model_path: Path) -> dict:
 
-    runtime, model_config, model_state, _model_class = load_checkpoint(model_path, 30)
+    runtime, model_config, model_state, _model_class = load_checkpoint(model_path, 10)
     runtime.reduced_dataset = 1
 
-    print(runtime)
     runtime = replace(runtime, output_dim=runtime.horizon)
     runtime = replace(runtime, batch_size=args.batch_size)
+    print(runtime)
 
     _, _, test_loader = make_dataloaders(runtime)
     _set_input_output_dim(runtime, test_loader)
@@ -487,7 +486,7 @@ def save_results(output_dir: Path, checkpoint_path: Path, results: dict) -> None
 
 def main() -> None:
     args = parse_args()
-    args.batch_size = 64
+    args.batch_size = 512
     configure_logging(args.verbose)
     res = benchmark_model(args, args.checkpoint_path)
     save_results(args.output_dir, args.checkpoint_path, res)
