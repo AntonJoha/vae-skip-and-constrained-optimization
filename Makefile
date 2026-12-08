@@ -5,6 +5,69 @@ mid_horizon = 50
 long_horizon = 100
 
 
+
+
+eval_cyclic:
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-101143.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-012948.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-122456.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-204313.pt
+	#python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261203-042417.pt
+
+
+eval_range:
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-101213.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-075201.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-135323.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-163844.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-185256.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-210717.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-232219.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-013530.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-034751.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-055845.pt
+	
+
+eval_tune:
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-101153.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-220332.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-073803.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-141115.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-200010.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261203-012758.pt
+	#python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261203-062503.pt
+
+
+
+eval_vae_no_warmup:
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-101133.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-230441.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-091746.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-162424.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-225842.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261130-120344.pt
+
+
+eval_vae:
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-101203.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261201-230419.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-091819.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-162435.pt
+	python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261202-230255.pt
+	#python -m experiments.eval_slim --verbose --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261203-050431.pt
+
+
+
+
+seed_base = python -m experiments.main --verbose --horizon $(short_horizon) --seq_len $(seq_len) --epochs 100 --skip_connection
+
+tune_seed_conf = $(seed_base) --hidden_dim 64 --beta 0.278 --batch_size 16 --learning_rate 0.00041 --layers 3
+range_seed_conf = $(seed_base) --hidden_dim 32 --beta 0.265 --batch_size 64 --learning_rate 0.0004 --layers 2
+cyclic_seed_conf = $(seed_base) --hidden_dim 64 --beta 0.246 --batch_size 15 --learning_rate 0.0001 --kl_cycle_epochs 15 --kl_cycle_ratio 0.278 --layers 5 
+vae_seed_conf = $(seed_base) --hidden_dim 16 --beta 0.393 --batch_size 16 --learning_rate 0.001 --layers 4
+vae_no_warmup_seed_conf = $(seed_base) --hidden_dim 16 --beta 0.393 --batch_size 16 --learning_rate 0.001 --layers 4
+
+
 _: tune vae vae_no_warmup range cyclic_vae
 
 
@@ -19,107 +82,99 @@ ranged_test:
 	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 32 --layers 2 --epochs 50 --beta 0.4 --learning_rate 0.01 --range --skip_connection
 
 
-seed: tune_seed vae_seed range_seed vae_no_warmup_seed
+seed: tune_seed vae_seed range_seed vae_no_warmup_seed cyclic_seed
 
 
-tune_seed:
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 1 2>&1 | tee results/tune/seed1.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 2 2>&1 | tee results/tune/seed2.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 3 2>&1 | tee results/tune/seed3.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 4 2>&1 | tee results/tune/seed4.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 5 2>&1 | tee results/tune/seed5.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 6 2>&1 | tee results/tune/seed6.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 7 2>&1 | tee results/tune/seed7.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 8 2>&1 | tee results/tune/seed8.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 9 2>&1 | tee results/tune/seed9.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 16 --hidden_dim 16 --layers 5 --epochs 100 --beta 0.13 --learning_rate 0.001 --skip_connection --seed 10 2>&1 | tee results/tune/seed10.log
+cyclic_seed: folder
+	sleep 10
+	$(cyclic_seed_conf) --seed 1 2>&1 | tee results/cyclic/seed1.log
+	$(cyclic_seed_conf) --seed 2 2>&1 | tee results/cyclic/seed2.log
+	$(cyclic_seed_conf) --seed 3 2>&1 | tee results/cyclic/seed3.log
+	$(cyclic_seed_conf) --seed 4 2>&1 | tee results/cyclic/seed4.log
+	$(cyclic_seed_conf) --seed 5 2>&1 | tee results/cyclic/seed5.log
+	$(cyclic_seed_conf) --seed 6 2>&1 | tee results/cyclic/seed6.log
+	$(cyclic_seed_conf) --seed 7 2>&1 | tee results/cyclic/seed7.log
+	$(cyclic_seed_conf) --seed 8 2>&1 | tee results/cyclic/seed8.log
+	$(cyclic_seed_conf) --seed 9 2>&1 | tee results/cyclic/seed9.log
+	$(cyclic_seed_conf) --seed 10 2>&1 | tee results/cyclic/seed10.log
 
-vae_seed:
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 1 2>&1 | tee results/vae/seed1.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 2 2>&1 | tee results/vae/seed2.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 3 2>&1 | tee results/vae/seed3.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 4 2>&1 | tee results/vae/seed4.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 5 2>&1 | tee results/vae/seed5.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 6 2>&1 | tee results/vae/seed6.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 7 2>&1 | tee results/vae/seed7.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 8 2>&1 | tee results/vae/seed8.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 9 2>&1 | tee results/vae/seed9.log
-	python -m experiments.main --verbose --vae_baseline --skip_connection --horizon 10 --seq_len 5 --batch_size 16 --hidden_dim 32 --learning_rate 0.0022 --beta 0.075 --seed 10 2>&1 | tee results/vae/seed10.log
+tune_seed: folder
+	sleep 20
+	$(tune_seed_conf) --seed 1 2>&1 | tee results/tune/seed1.log
+	$(tune_seed_conf) --seed 2 2>&1 | tee results/tune/seed2.log
+	$(tune_seed_conf) --seed 3 2>&1 | tee results/tune/seed3.log
+	$(tune_seed_conf) --seed 4 2>&1 | tee results/tune/seed4.log
+	$(tune_seed_conf) --seed 5 2>&1 | tee results/tune/seed5.log
+	$(tune_seed_conf) --seed 6 2>&1 | tee results/tune/seed6.log
+	$(tune_seed_conf) --seed 7 2>&1 | tee results/tune/seed7.log
+	$(tune_seed_conf) --seed 8 2>&1 | tee results/tune/seed8.log
+	$(tune_seed_conf) --seed 9 2>&1 | tee results/tune/seed9.log
+	$(tune_seed_conf) --seed 10 2>&1 | tee results/tune/seed10.log
+
+vae_seed: folder
+	sleep 30
+	$(vae_seed_conf) --seed 1 2>&1 | tee results/vae/seed1.log
+	$(vae_seed_conf) --seed 2 2>&1 | tee results/vae/seed2.log
+	$(vae_seed_conf) --seed 3 2>&1 | tee results/vae/seed3.log
+	$(vae_seed_conf) --seed 4 2>&1 | tee results/vae/seed4.log
+	$(vae_seed_conf) --seed 5 2>&1 | tee results/vae/seed5.log
+	$(vae_seed_conf) --seed 6 2>&1 | tee results/vae/seed6.log
+	$(vae_seed_conf) --seed 7 2>&1 | tee results/vae/seed7.log
+	$(vae_seed_conf) --seed 8 2>&1 | tee results/vae/seed8.log
+	$(vae_seed_conf) --seed 9 2>&1 | tee results/vae/seed9.log
+	$(vae_seed_conf) --seed 10 2>&1 | tee results/vae/seed10.log
 
 
-
-range_seed:
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 1 2>&1 | tee results/range/seed1.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 2 2>&1 | tee results/range/seed2.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 3 2>&1 | tee results/range/seed3.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 4 2>&1 | tee results/range/seed4.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 5 2>&1 | tee results/range/seed5.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 6 2>&1 | tee results/range/seed6.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 7 2>&1 | tee results/range/seed7.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 8 2>&1 | tee results/range/seed8.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 9 2>&1 | tee results/range/seed9.log
-	python -m experiments.main --verbose --horizon 10 --batch_size 64 --hidden_dim 64 --layers 3 --beta 0.03 --learning_rate 0.00007 --range --skip_connection --seq_len 5 --seed 10 2>&1 | tee results/range/seed10.log
-
+range_seed: folder
+	sleep 40
+	$(range_seed_conf) --seed 1 2>&1 | tee results/range/seed1.log
+	$(range_seed_conf) --seed 2 2>&1 | tee results/range/seed2.log
+	$(range_seed_conf) --seed 3 2>&1 | tee results/range/seed3.log
+	$(range_seed_conf) --seed 4 2>&1 | tee results/range/seed4.log
+	$(range_seed_conf) --seed 5 2>&1 | tee results/range/seed5.log
+	$(range_seed_conf) --seed 6 2>&1 | tee results/range/seed6.log
+	$(range_seed_conf) --seed 7 2>&1 | tee results/range/seed7.log
+	$(range_seed_conf) --seed 8 2>&1 | tee results/range/seed8.log
+	$(range_seed_conf) --seed 9 2>&1 | tee results/range/seed9.log
+	$(range_seed_conf) --seed 10 2>&1 | tee results/range/seed10.log
 
 
 vae_no_warmup_seed:
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.0001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 1 2>&1 | tee results/vae_no_warmup/seed1.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 2 2>&1 | tee results/vae_no_warmup/seed2.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 3 1>&1 | tee results/vae_no_warmup/seed3.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 4 2>&1 | tee results/vae_no_warmup/seed4.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 5 2>&1 | tee results/vae_no_warmup/seed5.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 6 2>&1 | tee results/vae_no_warmup/seed6.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 7 2>&1 | tee results/vae_no_warmup/seed7.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 8 2>&1 | tee results/vae_no_warmup/seed8.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 9 2>&1 | tee results/vae_no_warmup/seed9.log
-	python -m experiments.main --verbose --vae_baseline --vae_no_warmup --horizon 10 --seq_len 5 --learning_rate 0.001 --hidden_dim 16 --layers 5 --beta 0.09 --batch_size 16  --seed 10 2>&1 | tee results/vae_no_warmup/seed10.log
+	$(vae_no_warmup_seed_conf) --seed 1 2>&1 | tee results/vae_no_warmup/seed1.log
+	$(vae_no_warmup_seed_conf) --seed 2 2>&1 | tee results/vae_no_warmup/seed2.log
+	$(vae_no_warmup_seed_conf) --seed 3 2>&1 | tee results/vae_no_warmup/seed3.log
+	$(vae_no_warmup_seed_conf) --seed 4 2>&1 | tee results/vae_no_warmup/seed4.log
+	$(vae_no_warmup_seed_conf) --seed 5 2>&1 | tee results/vae_no_warmup/seed5.log
+	$(vae_no_warmup_seed_conf) --seed 6 2>&1 | tee results/vae_no_warmup/seed6.log
+	$(vae_no_warmup_seed_conf) --seed 7 2>&1 | tee results/vae_no_warmup/seed7.log
+	$(vae_no_warmup_seed_conf) --seed 8 2>&1 | tee results/vae_no_warmup/seed8.log
+	$(vae_no_warmup_seed_conf) --seed 9 2>&1 | tee results/vae_no_warmup/seed9.log
+	$(vae_no_warmup_seed_conf) --seed 10 2>&1 | tee results/vae_no_warmup/seed10.log
 
 
+range: range_0.1 range_0.05 range_0.2 range_0.3 range_0.01
 
-eval_tune:
-	python -m experiments.eval --verbose  --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261124-141420.pt
-
-
-eval_vae:
-	python -m experiments.eval --verbose  --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261124-141407.pt
-
-
-eval_range:
-	python -m experiments.eval --verbose  --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261124-141357.pt
-
-
-eval_vae_no_warmup:
-	python -m experiments.eval --verbose  --checkpoint_path artifacts_dev/tdlgm/checkpoint_epochbest_20261124-141348.pt
-
-
-cyclic_vae: folder
-	python -m experiments.main --verbose --tune  --cyclical_kl --vae_baseline --horizon $(short_horizon) --seq_len $(seq_len) --scrabbled_y 2>&1 | tee results/cyclic/cyclic_short_.log
-
-tune: folder
-	sleep 33
-	python -m experiments.main --verbose --tune --horizon $(short_horizon) --seq_len $(seq_len) --scrabbled_y 2>&1 | tee results/tune/tune_short_.log
-	#python -m experiments.main --verbose --tune --horizon $(mid_horizon) --grad_diagnostics --scrabbled_y 2>&1 | tee results/tune/tune_mid.log
-	#python -m experiments.main --verbose --tune --horizon $(long_horizon) --grad_diagnostics --scrabbled_y 2>&1 | tee results/tune/tune_long.log
-
-
-range: folder
-	sleep 10
-	python -m experiments.main --verbose --tune --range --horizon $(short_horizon) --seq_len $(seq_len) --scrabbled_y 2>&1 | tee results/range/range_short_.log
-	#python -m experiments.main --verbose --tune --range --horizon $(mid_horizon) --grad_diagnostics --scrabbled_y 2>&1 | tee results/range/range_mid.log
-	#python -m experiments.main --verbose --tune --range --horizon $(long_horizon) --grad_diagnostics --scrabbled_y 2>&1 | tee results/range/range_long.log
-
-
-vae: folder
-	sleep 20
-	python -m experiments.main --verbose --tune --vae_baseline --horizon $(short_horizon)  --seq_len $(seq_len) --scrabbled_y 2>&1 | tee results/vae/vae_short_.log
-	#python -m experiments.main --verbose --tune --vae_baseline --horizon $(mid_horizon) --grad_diagnostics --scrabbled_y 2>&1 | tee results/vae/vae_mid.log
-	#python -m experiments.main --verbose --tune --vae_baseline --horizon $(long_horizon) --grad_diagnostics --scrabbled_y 2>&1 | tee results/vae/vae_long.log
-
-vae_no_warmup: folder
+range_0.1:
 	sleep 1
-	python -m experiments.main --verbose --tune --vae_baseline --vae_no_warmup --horizon $(short_horizon) --seq_len $(seq_len)  --scrabbled_y 2>&1 | tee results/vae_no_warmup/vae_no_warmup_short_.log
-	#python -m experiments.main --verbose --tune --vae_baseline --vae_no_warmup --horizon $(mid_horizon) --grad_diagnostics --scrabbled_y 2>&1 | tee results/vae_no_warmup/vae_no_warmup_mid.log
-	#python -m experiments.main --verbose --tune --vae_baseline --vae_no_warmup --horizon $(long_horizon) --grad_diagnostics --scrabbled_y 2>&1 | tee results/vae_no_warmup/vae_no_warmup_long.log
+	python -m experiments.main --verbose --tune --range --range_bound --spread 0.1 --horizon $(short_horizon) --seq_len $(seq_len)  --scrabbled_y 2>&1 | tee results/range/range_0.1.log
+
+range_0.05:
+	sleep 10
+	python -m experiments.main --verbose --tune --range --range_bound --spread 0.05 --horizon $(short_horizon) --seq_len $(seq_len)  --scrabbled_y 2>&1 | tee results/range/range_0.05.log
+
+range_0.2:
+	sleep 30
+	python -m experiments.main --verbose --tune --range --range_bound --spread 0.2 --horizon $(short_horizon) --seq_len $(seq_len)  --scrabbled_y 2>&1 | tee results/range/range_0.2.log
+
+range_0.3:
+	sleep 40
+	python -m experiments.main --verbose --tune --range --range_bound --spread 0.3 --horizon $(short_horizon) --seq_len $(seq_len)  --scrabbled_y 2>&1 | tee results/range/range_0.3.log
+
+range_0.01:
+	sleep 50
+	python -m experiments.main --verbose --tune --range --range_bound --spread 0.01 --horizon $(short_horizon) --seq_len $(seq_len)  --scrabbled_y 2>&1 | tee results/range/range_0.01.log
+
+
 
 folder:
 	mkdir -p results/tune

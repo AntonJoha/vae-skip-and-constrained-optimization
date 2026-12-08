@@ -736,7 +736,6 @@ def get_scale_constant(runtime):
 
 def get_dataset_names():
     return [
-
         "data/ETTh1.csv",
         "data/cleaned_weather.csv",
         "data/AirQualityUCI.csv",
