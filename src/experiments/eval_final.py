@@ -56,7 +56,7 @@ def parse_args() -> argparse.Namespace:
         "--noise_std",
         type=float,
         nargs="+",
-        default=[0.001, 0.005, 0.01, 0.02],
+        default=[0.1 ,0.25, 0.5, 0.75,  1, 2, 5, 10 ],
         help="Standard deviations used for x and y perturbation metrics",
     )
     parser.add_argument(
@@ -84,9 +84,13 @@ def nll_position(
     if y.ndim == 2:
         y = y.unsqueeze(-1)
 
+    if y.ndim +1 == mean.ndim:
+        mean = mean.squeeze()
+        logvar = logvar.squeeze()
+
     m = mean
     v = logvar.exp()
-    
+
     loss = nll_loss(m,y,v)
 
     if loss.ndim == 1:
@@ -158,11 +162,13 @@ def _symmetric_gaussian_kl(
 def _prediction_nll(
     mean: torch.Tensor, logvar: torch.Tensor, y: torch.Tensor
 ) -> torch.Tensor:
+
     if mean.ndim + 1 == y.ndim and y.shape[-1] == 1:
         y = y.squeeze(-1)
-    elif y.ndim + 1 == mean.ndim and mean.shape[-1] == 1:
-        mean = mean.squeeze(-1)
-        logvar = logvar.squeeze(-1)
+    elif y.ndim + 1 == mean.ndim:
+        mean = mean.squeeze()
+        logvar = logvar.squeeze()
+
     return nll_loss(mean, y, logvar.exp()).reshape(mean.shape[0], -1).mean(dim=1)
 
 
@@ -228,6 +234,8 @@ def _append_prediction_result(
     result["losses_position"].append(nll_position(pred_mean, y, pred_logvar).cpu())
     if pred_mean.ndim + 1 == y.ndim and y.shape[-1] == 1:
         y = y.squeeze(-1)
+    if y.ndim + 1 == pred_mean.ndim:
+        pred_mean = pred_mean.squeeze()
     result["mse_losses"].append(float((pred_mean - y).pow(2).mean()))
     result["mse_losses_position"].append(mse_position(pred_mean, y).cpu())
 
@@ -339,8 +347,6 @@ def evaluate_tdlgm(
     count = 0
     print("Batches:", len(loader))
     for batch in loader:
-        count += 1
-        print(count)
         mean, variance, y = unpack_batch(batch)
         pred_mean, pred_logvar, prior_list, _ = model.latent_pass(
             mean, variance, y=None, prior=True
@@ -353,6 +359,8 @@ def evaluate_tdlgm(
         result["posterior_logvar"].append(post_logvar.cpu())
         result["posterior_losses"].append(float(_prediction_nll(post_mean, post_logvar, y).mean()))
         posterior_y = y.squeeze(-1) if post_mean.ndim + 1 == y.ndim else y
+        if posterior_y.ndim + 1 == post_mean.ndim:
+            post_mean = post_mean.squeeze()
         result["posterior_mse_losses"].append(float((post_mean - posterior_y).pow(2).mean()))
         result["prior_latents"].append(_split_layers(prior_list))
         result["posterior_latents"].append(
@@ -495,7 +503,7 @@ def save_results(output_dir: Path, checkpoint_path: Path, results: dict) -> None
 
 def main() -> None:
     args = parse_args()
-    args.batch_size = 512
+    args.batch_size = 64
     configure_logging(args.verbose)
     res = benchmark_model(args, args.checkpoint_path)
     save_results(args.output_dir, args.checkpoint_path, res)
