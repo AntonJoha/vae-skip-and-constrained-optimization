@@ -144,6 +144,7 @@ def evaluate_tdlgm(model: nn.Module, loader: DataLoader, scaler):
     layered_kl = None
     mutual_info = None
     density_missmatch = None
+    coverage = None
     layered_kl_counter = 0
 
     with torch.no_grad():
@@ -165,10 +166,12 @@ def evaluate_tdlgm(model: nn.Module, loader: DataLoader, scaler):
                     layered_kl = model.get_first_step_layered_kl(mean, variance, y)
                     density_missmatch = model.get_density_missmatch(mean, variance, y)
                     mutual_info = model.get_mutual_info(mean, variance, y)
+                    coverage = model.get_coverage(mean, variance, y)
                 else:
                     layered_kl += model.get_first_step_layered_kl(mean, variance, y)
                     mutual_info += model.get_mutual_info(mean, variance, y)
                     density_missmatch += model.get_density_missmatch(mean, variance, y)
+                    coverage += model.get_coverage(mean, variance, y)
 
 
             # get the right dimentions to everything
@@ -217,15 +220,17 @@ def evaluate_tdlgm(model: nn.Module, loader: DataLoader, scaler):
             ys.append(y.detach().cpu())
         
         
-        if layered_kl_counter > 0 and layered_kl is not None and mutual_info is not None and density_missmatch is not None:
+        if layered_kl_counter > 0 and layered_kl is not None and mutual_info is not None and density_missmatch is not None and coverage is not None:
             layered_kl /= layered_kl_counter
             layered_first_step = layered_kl.mean().item()
             mutual_info /= layered_kl_counter
             density_missmatch /= layered_kl_counter
+            coverage /= layered_kl_counter
         
             print("Layered KL: ", layered_first_step)
             print("Mutual Info: ", mutual_info)
             print("Density Missmatch: ", density_missmatch)
+            print("Coverage: ", coverage)
             decomposition = mutual_info + density_missmatch
             residual = layered_first_step - decomposition
             relative_error = abs(residual) / max(abs(layered_first_step), 1e-12)
@@ -233,6 +238,7 @@ def evaluate_tdlgm(model: nn.Module, loader: DataLoader, scaler):
             print("Layered KL:", layered_first_step)
             print("Mutual Info:", mutual_info)
             print("Density Mismatch:", density_missmatch)
+            print("Coverage:", coverage)
             print("MI + mismatch:", decomposition)
             print("Residual:", residual)
             print("Relative error:", relative_error)
@@ -273,6 +279,7 @@ def evaluate_tdlgm(model: nn.Module, loader: DataLoader, scaler):
         "ratio": ratio,
         "mutual_info": mutual_info,
         "density_missmatch": density_missmatch,
+        "coverage": coverage,
         "layered_first_step": layered_first_step,
         "posterior_losses_position": posterior_losses_position,
         #"x": xs,

@@ -63,13 +63,13 @@ def parse_args() -> argparse.Namespace:
         "--latent_future_samples",
         type=int,
         default=10,
-        help="Number of future samples used for MI and density mismatch",
+        help="Number of future samples used for MI, density mismatch, and coverage",
     )
     parser.add_argument(
         "--latent_z_samples",
         type=int,
         default=100,
-        help="Number of latent samples used for MI and density mismatch",
+        help="Number of latent samples used for MI, density mismatch, and coverage",
     )
     return parser.parse_args()
 
@@ -335,6 +335,7 @@ def evaluate_tdlgm(
     result["posterior_latents"] = []
     result["mutual_info"] = []
     result["density_mismatch"] = []
+    result["coverage"] = []
     result["layered_kl"] = []
     count = 0
     print("Batches:", len(loader))
@@ -361,9 +362,12 @@ def evaluate_tdlgm(
 
         result["layered_kl"].append(model.get_first_step_layered_kl(mean, variance, y).cpu())
 
-        mi, dm = model.get_latent_metrics(mean, variance, y, latent_future_samples, latent_z_samples)
+        mi, dm, coverage = model.get_latent_metrics(
+            mean, variance, y, latent_future_samples, latent_z_samples
+        )
         result["mutual_info"].append(mi)
         result["density_mismatch"].append(dm)
+        result["coverage"].append(coverage)
         
         base_nll = _prediction_nll(pred_mean, pred_logvar, y)
         for sigma in noise_stds:
@@ -383,6 +387,9 @@ def evaluate_tdlgm(
     result["mutual_info"] = sum(result["mutual_info"]) / max(1, len(result["mutual_info"]))
     result["density_mismatch"] = sum(result["density_mismatch"]) / max(
         1, len(result["density_mismatch"])
+    )
+    result["coverage"] = sum(result["coverage"]) / max(
+        1, len(result["coverage"])
     )
     result["posterior_loss"] = sum(result["posterior_losses"]) / max(
         1, len(result["posterior_losses"])
