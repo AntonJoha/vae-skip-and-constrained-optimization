@@ -1076,6 +1076,7 @@ class KLBaseModel(nn.Module):
 
         for layer_idx, prior_stats in enumerate(prior):
             mean_p, logvar_p = prior_stats.chunk(2, dim=-1)
+            logvar_p = self._clamp_logvar(logvar_p)
 
             z = (
                 mean_p.unsqueeze(0)
