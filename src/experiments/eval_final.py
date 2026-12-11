@@ -62,7 +62,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--latent_future_samples",
         type=int,
-        default=10,
+        default=50,
         help="Number of future samples used for MI and density mismatch",
     )
     parser.add_argument(
@@ -306,7 +306,11 @@ def _posterior_usage_result(
 def _finish_evaluation_result(result: dict) -> dict:
     def average(values):
         return sum(values) / max(1, len(values))
-
+    
+    result.pop("y")
+    result.pop("mean")
+    result.pop("logvar")
+    result.pop("x")
     result["loss"] = average(result["losses"])
     result["loss_position"] = torch.stack(result["losses_position"]).mean(dim=0)
     result["mse_loss"] = average(result["mse_losses"])
@@ -362,10 +366,12 @@ def evaluate_tdlgm(
         if posterior_y.ndim + 1 == post_mean.ndim:
             post_mean = post_mean.squeeze()
         result["posterior_mse_losses"].append(float((post_mean - posterior_y).pow(2).mean()))
+        """
         result["prior_latents"].append(_split_layers(prior_list))
         result["posterior_latents"].append(
             {"prior": _split_layers(post_prior_list), "posterior": _split_layers(post_list)}
         )
+        """
 
         result["layered_kl"].append(model.get_first_step_layered_kl(mean, variance, y).cpu())
 
