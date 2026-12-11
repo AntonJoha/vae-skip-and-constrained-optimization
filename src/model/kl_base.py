@@ -1062,6 +1062,51 @@ class KLBaseModel(nn.Module):
         return torch.stack(layer_estimates).mean().item()
 
     @torch.inference_mode()
+    def _estimate_coverage(
+        self,
+        prior: list[torch.Tensor],
+        gaussian_mixture: list[list[torch.Tensor]],
+        num_z_samples: int,
+    ) -> float:
+        if num_z_samples < 1:
+            raise ValueError("num_z_samples must be at least 1.")
+
+        num_futures = len(gaussian_mixture)
+        layer_estimates = []
+
+        for layer_idx, prior_stats in enumerate(prior):
+            mean_p, logvar_p = prior_stats.chunk(2, dim=-1)
+            logvar_p = self._clamp_logvar(logvar_p)
+
+            z = (
+                mean_p.unsqueeze(0)
+                + torch.randn(
+                    (num_z_samples, *mean_p.shape),
+                    device=mean_p.device,
+                    dtype=mean_p.dtype,
+                )
+                * torch.exp(0.5 * logvar_p).unsqueeze(0)
+            )
+
+            mixture_stats = torch.stack(
+                [future[layer_idx] for future in gaussian_mixture],
+                dim=0,
+            )
+            mixture_mean, mixture_logvar = mixture_stats.chunk(2, dim=-1)
+            log_probs = self._gaussian_log_prob(
+                z.unsqueeze(0),
+                mixture_mean.unsqueeze(1),
+                mixture_logvar.unsqueeze(1),
+            )
+            log_q_mix = (
+                torch.logsumexp(log_probs, dim=0)
+                - math.log(num_futures)
+            )
+            layer_estimates.append(log_q_mix.mean())
+
+        return torch.stack(layer_estimates).mean().item()
+
+    @torch.inference_mode()
     def get_latent_metrics(
         self,
         mean: torch.Tensor,
@@ -1069,7 +1114,7 @@ class KLBaseModel(nn.Module):
         y: torch.Tensor,
         num_futures: int = 10,
         num_z_samples: int = 1000,
-    ) -> tuple[float, float]:
+    ) -> tuple[float, float, float]:
         if num_futures < 1:
             raise ValueError("num_futures must be at least 1.")
 
@@ -1087,7 +1132,11 @@ class KLBaseModel(nn.Module):
             prior, gaussian_mixture, num_z_samples
         )
 
-        return mutual_info, density_mismatch
+        coverage = self._estimate_coverage(
+            prior, gaussian_mixture, num_z_samples
+        )
+
+        return mutual_info, density_mismatch, coverage
 
     @torch.inference_mode()
     def get_mutual_info(
@@ -1118,6 +1167,22 @@ class KLBaseModel(nn.Module):
             mean, variance, y, num_futures
         )
         return self._estimate_density_mismatch(
+            prior, gaussian_mixture, num_z_samples
+        )
+
+    @torch.inference_mode()
+    def get_coverage(
+        self,
+        mean: torch.Tensor,
+        variance: torch.Tensor,
+        y: torch.Tensor,
+        num_futures: int = 10,
+        num_z_samples: int = 1000,
+    ) -> float:
+        prior, _, gaussian_mixture = self._get_latent_metric_context(
+            mean, variance, y, num_futures
+        )
+        return self._estimate_coverage(
             prior, gaussian_mixture, num_z_samples
         )
 
