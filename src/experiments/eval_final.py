@@ -388,9 +388,10 @@ def evaluate_tdlgm(
     result["density_mismatch"] = sum(result["density_mismatch"]) / max(
         1, len(result["density_mismatch"])
     )
-    result["coverage"] = sum(result["coverage"]) / max(
-        1, len(result["coverage"])
-    )
+    result["coverage"] = sum(
+        coverage * x.size(0)
+        for coverage, x in zip(result["coverage"], result["x"], strict=True)
+    ) / max(1, sum(x.size(0) for x in result["x"]))
     result["posterior_loss"] = sum(result["posterior_losses"]) / max(
         1, len(result["posterior_losses"])
     )
